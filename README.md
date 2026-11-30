@@ -8,7 +8,7 @@ authit was designed by studying two existing implementations (a full-featured bu
 go get github.com/mind-vm/authit@latest
 ```
 
-`make ci` runs what CI runs (gofmt, vet, `sqlc diff`, and the tests, which need
+GitHub Actions only builds (`go build ./...`). Checks and tests run locally: run `make ci` before every PR (gofmt, vet, `sqlc diff`, and the tests, which need
 Postgres at `PGTEST_DSN`). Tool versions are pinned in `mise.toml`.
 
 ## Design
