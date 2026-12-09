@@ -567,6 +567,8 @@ res, err := svc.Complete(ctx, "google", "https://app.example.com/callback", oidc
 // res.User is the authit account; user.Service.IssueSession turns it into a session.
 ```
 
+Endpoints must be `https://`. For a lab identity provider such as Dex on `http://localhost:5556`, set `Provider.AllowLoopbackHTTP`: it permits plain `http://` only when the host is `localhost`, in `127.0.0.0/8` or `::1`, and every other host still has to be https. Leave it off in production.
+
 **Read `oidc.LinkingPolicy` before configuring this.** Whether a social sign-in may attach to an account that already exists with the same email is *the* security decision in social login, and it has a deliberately inconvenient default:
 
 - `LinkingManual` (the zero value) never links automatically. An unknown provider identity whose email matches an existing account is refused with `ErrAccountNotLinked`; the user signs in by the means they already have and calls `Link` deliberately. Safe regardless of which providers you enable.
@@ -581,6 +583,12 @@ Three more things it does deliberately:
 - **State and PKCE verifier are handed back to you**, not stored here. They belong to one browser for one minute; a short-lived `HttpOnly` cookie is the natural home, and keeping them would mean another port and a cleanup problem.
 
 Social accounts are created with no password. An empty stored hash verifies nothing — `crypto`'s dispatching `Verify` recognises no algorithm in `""` — so such an account is reachable only through a linked provider until its owner sets a password. `Unlink` refuses to remove the last thing a user can sign in with.
+
+## Operator actions on an account
+
+For the support cases a person cannot solve alone, `user.Service` has operator verbs that take the operator's id, so the audit trail names who did it: `AccountState`, `Unlock`, `ResetTwoFactor`, `RevokeAllSessions` and `SendPasswordReset`. An id with no account is `store.ErrNotFound`.
+
+`SetPassword(ctx, operatorID, userID, newPassword)` sets a new password without the old one, for an operator who provisions or recovers an account and hands the password over out of band. It applies `Config.PasswordValidator` (`ErrWeakPassword` for a rejected one, with nothing changed), hashes with `Config.PasswordHasher`, ends every session and refresh token of the account, and logs `audit.EventUserPasswordSet` (`user.password.set`) with `ActorID` set to the operator and `TargetID` to the account.
 
 ## Passwords
 

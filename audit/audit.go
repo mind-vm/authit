@@ -46,10 +46,12 @@ const (
 	// is presented before its expiry. That is evidence a token leaked, so
 	// every session for the principal is revoked in response. Route this
 	// one somewhere a human sees it.
-	EventUserTokenReuse        EventType = "user.token.reuse_detected"
-	EventUserSessionRevoked    EventType = "user.session.revoked"
-	EventUserPasswordChanged   EventType = "user.password.changed"
-	EventUserPasswordReset     EventType = "user.password.reset"
+	EventUserTokenReuse      EventType = "user.token.reuse_detected"
+	EventUserSessionRevoked  EventType = "user.session.revoked"
+	EventUserPasswordChanged EventType = "user.password.changed"
+	EventUserPasswordReset   EventType = "user.password.reset"
+	// EventUserPasswordSet is an operator setting an account's password.
+	EventUserPasswordSet       EventType = "user.password.set"
 	EventUserEmailVerified     EventType = "user.email.verified"
 	EventUserTwoFactorEnabled  EventType = "user.twofactor.enabled"
 	EventUserTwoFactorDisabled EventType = "user.twofactor.disabled"
