@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/mind-vm/authit/audit"
 	"github.com/mind-vm/authit/store"
@@ -109,6 +110,47 @@ func (s *Service) RevokeAllSessions(ctx context.Context, operatorID, userID stri
 		Metadata: map[string]any{"by": "operator", "count": len(tokens)},
 	})
 	return len(tokens), nil
+}
+
+// SetPassword replaces the account's password without the old one, for an
+// operator who provisions or recovers an account and hands the new password
+// over out of band. The new password must pass Config.PasswordValidator and
+// is hashed with Config.PasswordHasher. Every session and refresh token the
+// account has is ended, and the audit event names operatorID. An id with no
+// account is store.ErrNotFound; a rejected password changes nothing.
+func (s *Service) SetPassword(ctx context.Context, operatorID, userID, newPassword string) error {
+	u, err := s.stores.Users.GetUserByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := s.cfg.PasswordValidator(ctx, u.Email, newPassword); err != nil {
+		return err
+	}
+	hash, err := s.cfg.PasswordHasher.Hash(newPassword)
+	if err != nil {
+		return err
+	}
+	u.PasswordHash = hash
+	u.UpdatedAt = time.Now()
+	// The new password and the end of the old sessions land together: a
+	// password reset that leaves the old sessions alive defeats its purpose.
+	err = store.RunInTx(ctx, s.stores.Tx, func(ctx context.Context) error {
+		if err := s.stores.Users.UpdateUser(ctx, u); err != nil {
+			return err
+		}
+		if err := s.stores.RefreshTokens.RevokeAllUserRefreshTokens(ctx, u.ID); err != nil {
+			return err
+		}
+		return s.cfg.Hooks.afterPasswordChange(ctx, *u)
+	})
+	if err != nil {
+		return err
+	}
+	s.audit.Log(ctx, audit.Event{
+		Type: audit.EventUserPasswordSet, Result: audit.ResultSuccess, ActorID: operatorID, TargetID: u.ID, Email: u.Email,
+		Metadata: map[string]any{"by": "operator"},
+	})
+	return nil
 }
 
 // SendPasswordReset mails the account holder a reset link through the

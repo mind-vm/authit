@@ -444,3 +444,42 @@ func TestBuiltInProvidersAreWellFormed(t *testing.T) {
 		t.Fatalf("the built-in providers should validate: %v", err)
 	}
 }
+
+// TestAllowLoopbackHTTP lets a lab IdP such as Dex answer on
+// http://localhost, and nothing else over plain HTTP.
+func TestAllowLoopbackHTTP(t *testing.T) {
+	p := func(allow bool, host string) oidc.Provider {
+		return oidc.Provider{
+			ID: "lab", ClientID: "c", AllowLoopbackHTTP: allow,
+			AuthURL: "http://" + host + "/auth", TokenURL: "http://" + host + "/token", UserInfoURL: "http://" + host + "/userinfo",
+		}
+	}
+	for name, tc := range map[string]struct {
+		p  oidc.Provider
+		ok bool
+	}{
+		"switch, 127.0.0.1":         {p(true, "127.0.0.1:5556"), true},
+		"switch, 127.1.2.3":         {p(true, "127.1.2.3:5556"), true},
+		"switch, localhost":         {p(true, "localhost:5556"), true},
+		"switch, ipv6 loopback":     {p(true, "[::1]:5556"), true},
+		"switch, example.com":       {p(true, "example.com"), false},
+		"switch, lookalike":         {p(true, "localhost.example.com"), false},
+		"switch, 10.0.0.1":          {p(true, "10.0.0.1:5556"), false},
+		"no switch, 127.0.0.1":      {p(false, "127.0.0.1:5556"), false},
+		"no switch, localhost":      {p(false, "localhost:5556"), false},
+		"switch, one endpoint only": {oidc.Provider{ID: "lab", ClientID: "c", AllowLoopbackHTTP: true, AuthURL: "http://localhost/a", TokenURL: "http://example.com/t", UserInfoURL: "https://u"}, false},
+		"switch, https unchanged":   {oidc.Provider{ID: "lab", ClientID: "c", AllowLoopbackHTTP: true, AuthURL: "https://a", TokenURL: "https://t", UserInfoURL: "https://u"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := oidc.NewService(
+				oidc.Stores{Users: memstore.NewUserStore(), Accounts: memstore.NewAccountStore()},
+				[]oidc.Provider{tc.p}, oidc.Config{})
+			if tc.ok && err != nil {
+				t.Fatalf("expected the provider to validate: %v", err)
+			}
+			if !tc.ok && !errors.Is(err, oidc.ErrProviderMisconfigured) {
+				t.Fatalf("expected ErrProviderMisconfigured, got %v", err)
+			}
+		})
+	}
+}

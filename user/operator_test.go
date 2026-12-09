@@ -3,9 +3,14 @@ package user_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/mind-vm/authit/audit"
+	"github.com/mind-vm/authit/internal/pgtest"
+	"github.com/mind-vm/authit/pgstore"
+	"github.com/mind-vm/authit/sqlitestore"
 	"github.com/mind-vm/authit/store"
 	"github.com/mind-vm/authit/user"
 )
@@ -68,5 +73,97 @@ func TestOperatorRecoversAnAccount(t *testing.T) {
 	}
 	if f.emailer.lastResetToken == "" {
 		t.Fatal("no reset link was mailed")
+	}
+}
+
+// operatorStores builds a user.Stores over each shipped store, so SetPassword
+// is checked against every implementation's session and user semantics.
+func operatorStores(t *testing.T) map[string]func(t *testing.T) user.Stores {
+	return map[string]func(t *testing.T) user.Stores{
+		"memstore": func(t *testing.T) user.Stores {
+			s, _ := freshStores()
+			return s
+		},
+		"sqlitestore": func(t *testing.T) user.Stores {
+			db, err := sqlitestore.Open(context.Background(), filepath.Join(t.TempDir(), "auth.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			return user.Stores{
+				Users: db, RefreshTokens: db, PasswordResets: db, EmailVerifications: db,
+				TOTP: db, PendingTwoFactor: db, Lockouts: db, Tx: db,
+			}
+		},
+		"pgstore": func(t *testing.T) user.Stores {
+			db := pgstore.New(pgtest.Pool(t, pgstore.Migrate))
+			return user.Stores{
+				Users: db, RefreshTokens: db, PasswordResets: db, EmailVerifications: db,
+				TOTP: db, PendingTwoFactor: db, Lockouts: db, Tx: db,
+			}
+		},
+	}
+}
+
+// SetPassword is the operator's reset: policy-checked, hashed with the
+// configured hasher, every session ended, and the trail names the operator.
+func TestOperatorSetPassword(t *testing.T) {
+	for name, mk := range operatorStores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			rec := &recordingAudit{}
+			emailer := &capturingEmailer{}
+			svc := serviceOver(t, mk(t), emailer, user.Config{AuditLogger: rec})
+			const email, oldPW, newPW = "frank@example.com", "correct-horse-battery", "a-brand-new-passphrase"
+			uid := registerCaptured(t, svc, emailer, email, oldPW)
+
+			// Two live sessions.
+			for range 2 {
+				if _, err := svc.Authenticate(ctx, email, oldPW, "ua", "ip"); err != nil {
+					t.Fatalf("sign-in: %v", err)
+				}
+			}
+
+			if err := svc.SetPassword(ctx, "operator-1", "00000000-0000-4000-8000-000000000000", newPW); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("an unknown account: got %v, want ErrNotFound", err)
+			}
+			if err := svc.SetPassword(ctx, "operator-1", uid, "short"); !errors.Is(err, user.ErrWeakPassword) {
+				t.Fatalf("a short password: got %v, want ErrWeakPassword", err)
+			}
+			// A rejected password changes nothing.
+			if sessions, _ := svc.ListSessions(ctx, uid, ""); len(sessions) != 2 {
+				t.Fatalf("%d sessions after a rejected password, want 2", len(sessions))
+			}
+			if rec.has(audit.EventUserPasswordSet) {
+				t.Fatal("a rejected password was audited as set")
+			}
+
+			if err := svc.SetPassword(ctx, "operator-1", uid, newPW); err != nil {
+				t.Fatalf("SetPassword: %v", err)
+			}
+			if _, err := svc.Authenticate(ctx, email, newPW, "ua", "ip"); err != nil {
+				t.Fatalf("sign-in with the new password: %v", err)
+			}
+			if _, err := svc.Authenticate(ctx, email, oldPW, "ua", "ip"); !errors.Is(err, user.ErrInvalidCredentials) {
+				t.Fatalf("sign-in with the old password: got %v, want ErrInvalidCredentials", err)
+			}
+			// Only the session of the sign-in just above is left.
+			if sessions, _ := svc.ListSessions(ctx, uid, ""); len(sessions) != 1 {
+				t.Fatalf("%d sessions after SetPassword and one sign-in, want 1", len(sessions))
+			}
+
+			var ev *audit.Event
+			for i := range rec.events {
+				if rec.events[i].Type == audit.EventUserPasswordSet {
+					ev = &rec.events[i]
+				}
+			}
+			if ev == nil {
+				t.Fatal("no user.password.set event")
+			}
+			if ev.ActorID != "operator-1" || ev.TargetID != uid || ev.Email != email || ev.Result != audit.ResultSuccess {
+				t.Fatalf("audit event %+v", *ev)
+			}
+		})
 	}
 }

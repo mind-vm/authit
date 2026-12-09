@@ -32,7 +32,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/mind-vm/authit/store"
@@ -88,6 +90,32 @@ type Provider struct {
 	// URL, e.g. {"prompt": "consent"} to force Google to re-issue a
 	// refresh token.
 	AuthURLParams map[string]string
+	// AllowLoopbackHTTP permits plain http:// endpoints, but only when the
+	// host is localhost, 127.0.0.0/8 or ::1, for a lab identity provider
+	// such as Dex on http://localhost:5556. Every other host must still be
+	// https. Leave it false in production.
+	AllowLoopbackHTTP bool
+}
+
+// isLoopbackHost reports whether host is localhost or a loopback address.
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// endpointOK reports whether u is acceptable as an endpoint of p.
+func (p Provider) endpointOK(u string) bool {
+	if strings.HasPrefix(u, "https://") {
+		return true
+	}
+	if !p.AllowLoopbackHTTP || !strings.HasPrefix(u, "http://") {
+		return false
+	}
+	parsed, err := url.Parse(u)
+	return err == nil && isLoopbackHost(parsed.Hostname())
 }
 
 func (p Provider) validate() error {
@@ -103,9 +131,10 @@ func (p Provider) validate() error {
 	}
 	// Endpoints must be HTTPS. The access token is a bearer credential and
 	// the userinfo response decides who the user is; either over plain
-	// HTTP is a sign-in anyone on the path can forge.
+	// HTTP is a sign-in anyone on the path can forge. The one exception is
+	// AllowLoopbackHTTP, which never leaves the machine.
 	for name, u := range map[string]string{"AuthURL": p.AuthURL, "TokenURL": p.TokenURL, "UserInfoURL": p.UserInfoURL} {
-		if !strings.HasPrefix(u, "https://") {
+		if !p.endpointOK(u) {
 			return fmt.Errorf("%w: %s %s must be https", ErrProviderMisconfigured, p.ID, name)
 		}
 	}
