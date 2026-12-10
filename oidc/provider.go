@@ -26,6 +26,12 @@
 // security question in social login, and it is answered by
 // LinkingPolicy — not by a default that quietly does the convenient thing.
 // Read that type before configuring this package.
+//
+// # Zitadel
+//
+// Zitadel (discovery, project roles, organization restriction) and OpenID
+// Connect Back-Channel Logout are in zitadel.go and backchannel.go. The
+// logout token is the one place this package does verify a signed JWT.
 package oidc
 
 import (
@@ -61,6 +67,14 @@ type Identity struct {
 	// Raw is the decoded userinfo response, for claims this struct does
 	// not model.
 	Raw map[string]any
+	// OrgID and OrgName are the user's organization at the provider. Only
+	// the Zitadel provider fills them.
+	OrgID, OrgName string
+	// Roles are the provider's role grants: role -> organization id ->
+	// organization domain. Only the Zitadel provider fills it, and only
+	// when ZitadelConfig.ProjectID is set. What a role means is the
+	// application's decision; see RoleNames and RolesIn.
+	Roles map[string]map[string]string
 }
 
 // Provider describes one external identity provider.

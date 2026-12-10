@@ -584,6 +584,41 @@ Three more things it does deliberately:
 
 Social accounts are created with no password. An empty stored hash verifies nothing — `crypto`'s dispatching `Verify` recognises no algorithm in `""` — so such an account is reachable only through a linked provider until its owner sets a password. `Unlink` refuses to remove the last thing a user can sign in with.
 
+### Zitadel: roles, organization, back-channel logout
+
+`oidc.Zitadel` is `oidc.Google` for a Zitadel instance. It discovers the endpoints from the issuer (once, at startup, and refuses a document that names another issuer), and reads the organization and the project roles from userinfo.
+
+```go
+p, err := oidc.Zitadel(ctx, "https://idp.example.com", clientID, clientSecret, oidc.ZitadelConfig{
+	ProjectID:   "2345",  // optional: requests the project audience and roles scopes
+	OrgID:       "6789",  // optional: only this organization may sign in
+	RequireRole: true,    // optional: no project role -> oidc.ErrNoRole, before any user is created
+})
+// ... oidc.NewService(stores, []oidc.Provider{p}, cfg) as above; provider ID is "zitadel".
+
+res, err := svc.Complete(ctx, "zitadel", redirectURI, cb)
+// errors.Is(err, oidc.ErrNoRole)            -> "ask your administrator for access"
+// errors.Is(err, oidc.ErrWrongOrganization) -> signed in at another organization
+res.Identity.OrgID, res.Identity.OrgName
+res.Identity.Roles        // role -> organization id -> organization domain
+res.Identity.RoleNames()  // sorted role names
+res.Identity.RolesIn(orgID)
+```
+
+authit hands you the role list and nothing more. Mapping a role to what it allows stays in your application, as with `authz`. Plain-HTTP issuers need `ZitadelConfig.AllowLoopbackHTTP` (localhost only).
+
+Back-channel logout (OpenID Connect Back-Channel Logout 1.0): register a back-channel logout URI for the client in Zitadel and mount the handler. It verifies the signature against the provider's JWKS (cached, refetched for an unknown `kid` at most every 30 seconds), `iss`, `aud`, `iat` (not older than `MaxAge`, default 5 minutes), `jti`, the `events` member, `sub` or `sid`, and rejects a token with a `nonce`. Ending the session is your callback.
+
+```go
+v, err := oidc.NewLogoutVerifier(ctx, oidc.LogoutConfig{Issuer: issuer, ClientID: clientID})
+mux.Handle("POST /auth/backchannel-logout", v.Handler(func(ctx context.Context, ev oidc.LogoutEvent) error {
+	return endSessions(ctx, ev.Subject, ev.SessionID) // you store the provider sid at sign-in
+}))
+// or call v.Verify(ctx, token) yourself; failures wrap oidc.ErrLogoutToken.
+```
+
+The verifier does not remember `jti`; keep `LogoutEvent.JTI` if you want replay protection beyond the short `iat` window. Logout is idempotent, so replays are usually harmless.
+
 ## Operator actions on an account
 
 For the support cases a person cannot solve alone, `user.Service` has operator verbs that take the operator's id, so the audit trail names who did it: `AccountState`, `Unlock`, `ResetTwoFactor`, `RevokeAllSessions` and `SendPasswordReset`. An id with no account is `store.ErrNotFound`.
