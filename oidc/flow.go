@@ -101,6 +101,11 @@ type Result struct {
 	// CreatedUser reports whether this sign-in created the account, so a
 	// host can run its own onboarding.
 	CreatedUser bool
+	// IDToken is the raw id_token from the token response, or "" when the
+	// provider sent none. authit has not verified it (see the package
+	// documentation): do not read claims from it. Keep it with the session
+	// and pass it to Provider.LogoutURL as the id_token_hint.
+	IDToken string
 }
 
 // Complete verifies the callback, exchanges the code, asks the provider who
@@ -134,7 +139,12 @@ func (s *Service) Complete(ctx context.Context, providerID, redirectURI string, 
 	if err != nil {
 		return Result{}, err
 	}
-	return s.resolve(ctx, p, identity, tok)
+	res, err := s.resolve(ctx, p, identity, tok)
+	if err != nil {
+		return Result{}, err
+	}
+	res.IDToken, _ = tok.Extra("id_token").(string)
+	return res, nil
 }
 
 // resolve turns a verified identity into a user, creating or linking as the

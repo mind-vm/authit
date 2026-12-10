@@ -483,3 +483,19 @@ func TestAllowLoopbackHTTP(t *testing.T) {
 		})
 	}
 }
+
+// TestLogoutURLNeedsEndSessionURL: a provider without an end_session
+// endpoint (GitHub, Google as configured here) has no logout URL, and an
+// http end_session endpoint is refused like any other endpoint.
+func TestLogoutURLNeedsEndSessionURL(t *testing.T) {
+	if got := oidc.GitHub("id", "secret").LogoutURL("x", "https://app.example.com/"); got != "" {
+		t.Fatalf("LogoutURL = %q, want empty", got)
+	}
+	p := oidc.GitHub("id", "secret")
+	p.EndSessionURL = "http://idp.example.com/logout"
+	_, err := oidc.NewService(oidc.Stores{Users: memstore.NewUserStore(), Accounts: memstore.NewAccountStore()},
+		[]oidc.Provider{p}, oidc.Config{})
+	if !errors.Is(err, oidc.ErrProviderMisconfigured) {
+		t.Fatalf("http EndSessionURL: err = %v", err)
+	}
+}

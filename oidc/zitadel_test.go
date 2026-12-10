@@ -54,13 +54,14 @@ func newFakeZitadel(t *testing.T, userinfo map[string]any) *fakeZitadel {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer": iss, "authorization_endpoint": f.srv.URL + "/authorize",
 			"token_endpoint": f.srv.URL + "/token", "userinfo_endpoint": f.srv.URL + "/userinfo",
-			"jwks_uri": f.srv.URL + "/jwks",
+			"jwks_uri": f.srv.URL + "/jwks", "end_session_endpoint": f.srv.URL + "/oidc/v1/end_session",
 		})
 	})
 	mux.HandleFunc("/authorize", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer", "expires_in": 3600})
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer", "expires_in": 3600,
+			"id_token": "raw.id.token"})
 	})
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(f.userinfo)
@@ -405,5 +406,39 @@ func TestLogoutHandler(t *testing.T) {
 	failing.ServeHTTP(w, r)
 	if w.Code != 500 {
 		t.Fatalf("end failure: %d", w.Code)
+	}
+}
+
+// TestZitadelIDTokenAndLogoutURL: the id_token comes back untouched in
+// Result.IDToken and LogoutURL puts it into the end_session request as
+// id_token_hint, so Zitadel ends that session without asking the user.
+func TestZitadelIDTokenAndLogoutURL(t *testing.T) {
+	f := newFakeZitadel(t, zitadelUserinfo("o1", nil))
+	res, _, err := signInZitadel(t, f, oidc.ZitadelConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IDToken != "raw.id.token" {
+		t.Fatalf("IDToken = %q", res.IDToken)
+	}
+	p, err := oidc.Zitadel(context.Background(), f.srv.URL, "cid", "", oidc.ZitadelConfig{HTTPClient: f.srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EndSessionURL != f.srv.URL+"/oidc/v1/end_session" {
+		t.Fatalf("EndSessionURL = %q", p.EndSessionURL)
+	}
+	u, err := url.Parse(p.LogoutURL(res.IDToken, "https://app.example.com/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	if u.Path != "/oidc/v1/end_session" || q.Get("client_id") != "cid" || q.Get("id_token_hint") != "raw.id.token" ||
+		q.Get("post_logout_redirect_uri") != "https://app.example.com/" {
+		t.Fatalf("LogoutURL = %s", u)
+	}
+	// Without a hint the parameter is left out rather than sent empty.
+	if strings.Contains(p.LogoutURL("", ""), "id_token_hint") {
+		t.Fatal("empty hint must not be sent")
 	}
 }

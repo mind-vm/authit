@@ -94,6 +94,9 @@ type Provider struct {
 	TokenURL string
 	// UserInfoURL is called with the access token to learn who signed in.
 	UserInfoURL string
+	// EndSessionURL is the provider's end_session_endpoint (RP-Initiated
+	// Logout). Optional; Zitadel fills it from discovery. LogoutURL needs it.
+	EndSessionURL string
 	// Scopes are requested at authorization time. Whatever else you add,
 	// the set must be enough for UserInfoURL to return a subject.
 	Scopes []string
@@ -147,7 +150,10 @@ func (p Provider) validate() error {
 	// the userinfo response decides who the user is; either over plain
 	// HTTP is a sign-in anyone on the path can forge. The one exception is
 	// AllowLoopbackHTTP, which never leaves the machine.
-	for name, u := range map[string]string{"AuthURL": p.AuthURL, "TokenURL": p.TokenURL, "UserInfoURL": p.UserInfoURL} {
+	for name, u := range map[string]string{"AuthURL": p.AuthURL, "TokenURL": p.TokenURL, "UserInfoURL": p.UserInfoURL, "EndSessionURL": p.EndSessionURL} {
+		if name == "EndSessionURL" && u == "" {
+			continue
+		}
 		if !p.endpointOK(u) {
 			return fmt.Errorf("%w: %s %s must be https", ErrProviderMisconfigured, p.ID, name)
 		}
@@ -266,4 +272,30 @@ func (s *Service) fetchIdentity(ctx context.Context, p Provider, accessToken str
 	id.Provider = p.ID
 	id.Email = store.NormalizeEmail(id.Email)
 	return id, nil
+}
+
+// LogoutURL is where to send the browser to end the user's session at the
+// provider (OpenID Connect RP-Initiated Logout 1.0). idTokenHint is
+// Result.IDToken of the sign-in being ended: with it the provider knows
+// which session to end and does not ask the user to pick one. Both
+// arguments may be empty. LogoutURL returns "" when the provider has no
+// EndSessionURL.
+func (p Provider) LogoutURL(idTokenHint, postLogoutRedirectURI string) string {
+	if p.EndSessionURL == "" {
+		return ""
+	}
+	u, err := url.Parse(p.EndSessionURL)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	q.Set("client_id", p.ClientID)
+	if idTokenHint != "" {
+		q.Set("id_token_hint", idTokenHint)
+	}
+	if postLogoutRedirectURI != "" {
+		q.Set("post_logout_redirect_uri", postLogoutRedirectURI)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
