@@ -619,6 +619,14 @@ mux.Handle("POST /auth/backchannel-logout", v.Handler(func(ctx context.Context, 
 
 The verifier does not remember `jti`; keep `LogoutEvent.JTI` if you want replay protection beyond the short `iat` window. Logout is idempotent, so replays are usually harmless.
 
+Signing out at the provider (RP-Initiated Logout 1.0): `oidc.Zitadel` fills `Provider.EndSessionURL` from discovery, and `Result.IDToken` is the raw `id_token` of the sign-in. Keep it with your session and send the browser to `p.LogoutURL(idToken, postLogoutRedirectURI)`: with the `id_token_hint` Zitadel ends exactly that session instead of asking the user which one to end, and the back-channel logout then reaches every other app. authit does not verify the ID token; it is only passed back to the provider that issued it, so do not read claims from it.
+
+```go
+res, err := svc.Complete(ctx, "zitadel", redirectURI, cb)
+// ... start your session, store res.IDToken with it
+http.Redirect(w, r, p.LogoutURL(idToken, "https://app.example.com/"), http.StatusSeeOther)
+```
+
 ## Operator actions on an account
 
 For the support cases a person cannot solve alone, `user.Service` has operator verbs that take the operator's id, so the audit trail names who did it: `AccountState`, `Unlock`, `ResetTwoFactor`, `RevokeAllSessions` and `SendPasswordReset`. An id with no account is `store.ErrNotFound`.

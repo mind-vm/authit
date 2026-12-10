@@ -139,6 +139,7 @@ func Zitadel(ctx context.Context, issuer, clientID, clientSecret string, cfg Zit
 	return Provider{
 		ID: "zitadel", ClientID: clientID, ClientSecret: clientSecret,
 		AuthURL: d.AuthorizationEndpoint, TokenURL: d.TokenEndpoint, UserInfoURL: d.UserinfoEndpoint,
+		EndSessionURL:     d.EndSessionEndpoint,
 		Scopes:            scopes,
 		AllowLoopbackHTTP: cfg.AllowLoopbackHTTP,
 		Map:               zitadelMap(cfg),
