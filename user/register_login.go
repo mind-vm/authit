@@ -108,7 +108,7 @@ func (s *Service) Authenticate(ctx context.Context, email, password, userAgent, 
 		return AuthResult{}, err
 	}
 
-	if u == nil || !s.cfg.PasswordHasher.Verify(password, u.PasswordHash) {
+	if !s.verifyLoginPassword(password, u) {
 		s.recordFailedLogin(ctx, email, ipAddress)
 		actorID := ""
 		if u != nil {
@@ -206,11 +206,37 @@ func (s *Service) throttled(ctx context.Context, email string) (bool, error) {
 	return count >= s.cfg.MaxFailedLoginAttempts, nil
 }
 
+// verifyLoginPassword reports whether password is u's password. When there
+// is nothing to compare against -- no account, or one with no password hash
+// such as an OIDC-only account -- it still runs the hasher against a dummy
+// hash and returns false, so an unknown address costs the same KDF work as a
+// wrong password and the response time does not reveal which addresses
+// exist.
+func (s *Service) verifyLoginPassword(password string, u *store.User) bool {
+	if u == nil || u.PasswordHash == "" {
+		s.cfg.PasswordHasher.Verify(password, s.dummy())
+		return false
+	}
+	return s.cfg.PasswordHasher.Verify(password, u.PasswordHash)
+}
+
+// dummy returns a hash of a fixed throwaway password, made once with the
+// configured hasher so Verify against it costs what a real verification
+// costs.
+func (s *Service) dummy() string {
+	s.dummyOnce.Do(func() {
+		s.dummyHash, _ = s.cfg.PasswordHasher.Hash("authit-dummy-password")
+	})
+	return s.dummyHash
+}
+
 // checkLockoutAndFetchUser looks up the user without leaking, via error
-// shape or timing, whether the email exists: it checks the temporary
-// lockout by email *before* the user lookup, so an unknown address takes
-// the same path as a known one, and returns a nil user (not an error) if
-// the account doesn't exist.
+// shape, whether the email exists: it checks the temporary lockout by email
+// *before* the user lookup, so an unknown address takes the same path as a
+// known one, and returns a nil user (not an error) if the account doesn't
+// exist. Timing is only equalised by the caller, which must verify a dummy
+// hash for a nil user (see verifyLoginPassword); this function itself only
+// does the cheap lookups.
 func (s *Service) checkLockoutAndFetchUser(ctx context.Context, email string) (locked bool, u *store.User, err error) {
 	locked, err = s.throttled(ctx, email)
 	if err != nil {

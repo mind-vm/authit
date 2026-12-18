@@ -48,6 +48,9 @@ func (s *Service) Authenticate(ctx context.Context, email, password, userAgent, 
 	su, err := s.stores.Superusers.GetSuperuserByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
+			// Same KDF work as a wrong password, so the response time does
+			// not reveal which addresses are operators.
+			s.cfg.PasswordHasher.Verify(password, s.dummy())
 			s.recordFailedLogin(ctx, email)
 			s.audit.Log(ctx, audit.Event{
 				Type: audit.EventSuperuserLoginFailed, Result: audit.ResultFailure,
@@ -70,7 +73,7 @@ func (s *Service) Authenticate(ctx context.Context, email, password, userAgent, 
 			return LoginResult{}, ErrAccountLocked
 		}
 	}
-	if !s.cfg.PasswordHasher.Verify(password, su.PasswordHash) {
+	if !s.verifyPassword(password, su.PasswordHash) {
 		s.recordFailedLogin(ctx, email)
 		s.audit.Log(ctx, audit.Event{
 			Type: audit.EventSuperuserLoginFailed, Result: audit.ResultFailure,
@@ -299,4 +302,23 @@ func (s *Service) revokeFamilyOnReuse(ctx context.Context, t *store.SuperuserRef
 		UserAgent: userAgent, IPAddress: ipAddress,
 		Metadata: map[string]any{"refresh_token_id": t.ID},
 	})
+}
+
+// verifyPassword checks password against hash, running the hasher against a
+// dummy hash when hash is empty so that case costs the same as any other.
+func (s *Service) verifyPassword(password, hash string) bool {
+	if hash == "" {
+		s.cfg.PasswordHasher.Verify(password, s.dummy())
+		return false
+	}
+	return s.cfg.PasswordHasher.Verify(password, hash)
+}
+
+// dummy returns a hash of a fixed throwaway password, made once with the
+// configured hasher, to verify against when no real hash exists.
+func (s *Service) dummy() string {
+	s.dummyOnce.Do(func() {
+		s.dummyHash, _ = s.cfg.PasswordHasher.Hash("authit-dummy-password")
+	})
+	return s.dummyHash
 }
