@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mind-vm/authit/audit"
+	authitcrypto "github.com/mind-vm/authit/crypto"
 	"github.com/mind-vm/authit/store"
 )
 
@@ -162,4 +163,46 @@ func (s *Service) SendPasswordReset(ctx context.Context, userID string) error {
 		return err
 	}
 	return s.RequestPasswordReset(ctx, u.Email)
+}
+
+// IssuePasswordResetToken creates a password reset token for userID exactly
+// as RequestPasswordReset does (same store, same hashing, earlier
+// outstanding tokens of the account are deleted) but returns the raw token
+// instead of emailing it, for a hand-over link without email: invitations
+// where no mail is sent, or a reset the operator passes on in person. The
+// token is valid for Config.OperatorResetTTL and is redeemed with
+// ValidatePasswordResetToken and ResetPassword. Whoever holds the token can
+// set the password, so the operator must hand it only to the account holder.
+// The audit event (audit.EventUserPasswordResetIssued) names operatorID and
+// the account, never the token. An id with no account is store.ErrNotFound.
+func (s *Service) IssuePasswordResetToken(ctx context.Context, operatorID, userID string) (string, error) {
+	u, err := s.stores.Users.GetUserByID(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	raw, hash, err := authitcrypto.GenerateOpaqueToken()
+	if err != nil {
+		return "", err
+	}
+	id, err := authitcrypto.NewID()
+	if err != nil {
+		return "", err
+	}
+	now := time.Now()
+	err = store.RunInTx(ctx, s.stores.Tx, func(ctx context.Context) error {
+		if err := s.stores.PasswordResets.DeleteUserPasswordResetTokens(ctx, u.ID); err != nil {
+			return err
+		}
+		return s.stores.PasswordResets.CreatePasswordResetToken(ctx, &store.PasswordResetToken{
+			ID: id, UserID: u.ID, TokenHash: hash, ExpiresAt: now.Add(s.cfg.OperatorResetTTL), CreatedAt: now,
+		})
+	})
+	if err != nil {
+		return "", err
+	}
+	s.audit.Log(ctx, audit.Event{
+		Type: audit.EventUserPasswordResetIssued, Result: audit.ResultSuccess, ActorID: operatorID, TargetID: u.ID, Email: u.Email,
+		Metadata: map[string]any{"by": "operator"},
+	})
+	return raw, nil
 }

@@ -55,6 +55,9 @@ const (
 	EventUserEmailVerified     EventType = "user.email.verified"
 	EventUserTwoFactorEnabled  EventType = "user.twofactor.enabled"
 	EventUserTwoFactorDisabled EventType = "user.twofactor.disabled"
+	// EventUserPasswordResetIssued is an operator issuing a reset token and
+	// handing it over without email. The token is never in the event.
+	EventUserPasswordResetIssued EventType = "user.password.reset_issued"
 	// EventUserUnlocked is an operator lifting an account's lockout.
 	EventUserUnlocked EventType = "user.unlocked"
 	// EventUserTeamSwitched is a session switched to act in another team,
