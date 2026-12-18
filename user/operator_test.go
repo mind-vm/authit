@@ -167,3 +167,89 @@ func TestOperatorSetPassword(t *testing.T) {
 		})
 	}
 }
+
+// IssuePasswordResetToken hands the raw token to the operator: redeemable
+// through ResetPassword, replacing earlier tokens, single use, audited
+// without the token.
+func TestOperatorIssuePasswordResetToken(t *testing.T) {
+	for name, mk := range operatorStores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			rec := &recordingAudit{}
+			emailer := &capturingEmailer{}
+			svc := serviceOver(t, mk(t), emailer, user.Config{AuditLogger: rec})
+			const email, oldPW, newPW = "gina@example.com", "correct-horse-battery", "a-brand-new-passphrase"
+			uid := registerCaptured(t, svc, emailer, email, oldPW)
+
+			if _, err := svc.IssuePasswordResetToken(ctx, "operator-1", "00000000-0000-4000-8000-000000000000"); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("an unknown account: got %v, want ErrNotFound", err)
+			}
+
+			first, err := svc.IssuePasswordResetToken(ctx, "operator-1", uid)
+			if err != nil || first == "" {
+				t.Fatalf("IssuePasswordResetToken: %q, %v", first, err)
+			}
+			second, err := svc.IssuePasswordResetToken(ctx, "operator-1", uid)
+			if err != nil || second == first {
+				t.Fatalf("second token %q (first %q), %v", second, first, err)
+			}
+			if err := svc.ValidatePasswordResetToken(ctx, first); !errors.Is(err, user.ErrInvalidToken) {
+				t.Fatalf("the earlier token: got %v, want ErrInvalidToken", err)
+			}
+			if err := svc.ValidatePasswordResetToken(ctx, second); err != nil {
+				t.Fatalf("the new token: %v", err)
+			}
+
+			if err := svc.ResetPassword(ctx, second, newPW); err != nil {
+				t.Fatalf("ResetPassword: %v", err)
+			}
+			if _, err := svc.Authenticate(ctx, email, newPW, "ua", "ip"); err != nil {
+				t.Fatalf("sign-in with the new password: %v", err)
+			}
+			if err := svc.ResetPassword(ctx, second, "yet-another-passphrase"); !errors.Is(err, user.ErrInvalidToken) {
+				t.Fatalf("a second use: got %v, want ErrInvalidToken", err)
+			}
+
+			n := 0
+			for _, ev := range rec.events {
+				if ev.Type != audit.EventUserPasswordResetIssued {
+					continue
+				}
+				n++
+				if ev.ActorID != "operator-1" || ev.TargetID != uid || ev.Email != email || ev.Result != audit.ResultSuccess {
+					t.Fatalf("audit event %+v", ev)
+				}
+				for _, v := range ev.Metadata {
+					if v == first || v == second {
+						t.Fatal("the token is in the audit event")
+					}
+				}
+			}
+			if n != 2 {
+				t.Fatalf("%d issued events, want 2", n)
+			}
+		})
+	}
+}
+
+// A token from IssuePasswordResetToken lives for OperatorResetTTL, not for
+// PasswordResetTTL.
+func TestOperatorResetTokenExpires(t *testing.T) {
+	ctx := context.Background()
+	emailer := &capturingEmailer{}
+	st := operatorStores(t)
+	for name, mk := range st {
+		t.Run(name, func(t *testing.T) {
+			svc := serviceOver(t, mk(t), emailer, user.Config{PasswordResetTTL: time.Hour, OperatorResetTTL: 50 * time.Millisecond})
+			uid := registerCaptured(t, svc, emailer, "hal@example.com", "correct-horse-battery")
+			tok, err := svc.IssuePasswordResetToken(ctx, "op", uid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if err := svc.ValidatePasswordResetToken(ctx, tok); !errors.Is(err, user.ErrInvalidToken) {
+				t.Fatalf("an expired token: got %v, want ErrInvalidToken", err)
+			}
+		})
+	}
+}

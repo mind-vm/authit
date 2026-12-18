@@ -633,6 +633,10 @@ For the support cases a person cannot solve alone, `user.Service` has operator v
 
 `SetPassword(ctx, operatorID, userID, newPassword)` sets a new password without the old one, for an operator who provisions or recovers an account and hands the password over out of band. It applies `Config.PasswordValidator` (`ErrWeakPassword` for a rejected one, with nothing changed), hashes with `Config.PasswordHasher`, ends every session and refresh token of the account, and logs `audit.EventUserPasswordSet` (`user.password.set`) with `ActorID` set to the operator and `TargetID` to the account.
 
+### Hand-over link without email
+
+`IssuePasswordResetToken(ctx, operatorID, userID) (string, error)` creates a password reset token like the email flow (same store and hashing, earlier outstanding tokens of the account are deleted) but returns the raw token instead of mailing it. Build a link from it and hand it to the account holder, for invitations where no email is sent. The holder redeems it with `ValidatePasswordResetToken` and `ResetPassword`, so the password policy, session revocation and hooks apply as for any reset. The token lives for `Config.OperatorResetTTL` (default 7 days, `PasswordResetTTL` stays 1 hour for mailed links). Whoever holds the token can set the password: treat it like a password and pass it only to the account holder. The audit event `audit.EventUserPasswordResetIssued` (`user.password.reset_issued`) carries `ActorID` (operator) and `TargetID` (account), never the token. An id with no account is `store.ErrNotFound`.
+
 ## Passwords
 
 Passwords are hashed with **Argon2id** at OWASP's recommended minimum (19 MiB, 2 iterations, 1 lane) and encoded in the standard PHC string format, so the parameters travel with each hash.

@@ -95,6 +95,10 @@ type Config struct {
 	RefreshTokenTTL time.Duration
 	// PasswordResetTTL is how long a password reset link stays valid.
 	PasswordResetTTL time.Duration
+	// OperatorResetTTL is how long a reset token from IssuePasswordResetToken
+	// stays valid. It is longer than PasswordResetTTL because the link is
+	// handed over by a person, not mailed within seconds. Default 7 days.
+	OperatorResetTTL time.Duration
 	// EmailVerificationTTL is how long an email verification link stays
 	// valid.
 	EmailVerificationTTL time.Duration
@@ -192,6 +196,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.PasswordResetTTL <= 0 {
 		c.PasswordResetTTL = time.Hour
+	}
+	if c.OperatorResetTTL <= 0 {
+		c.OperatorResetTTL = 7 * 24 * time.Hour
 	}
 	if c.EmailVerificationTTL <= 0 {
 		c.EmailVerificationTTL = 24 * time.Hour
