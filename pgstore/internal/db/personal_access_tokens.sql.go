@@ -123,7 +123,7 @@ func (q *Queries) ListPersonalAccessTokensByUser(ctx context.Context, userID str
 const updatePersonalAccessToken = `-- name: UpdatePersonalAccessToken :execrows
 UPDATE auth.personal_access_tokens
 SET user_id = $2, name = $3, token_hash = $4, scopes = $5, expires_at = $6,
-    last_used_at = $7, revoked_at = $8
+    last_used_at = $7, revoked_at = COALESCE(revoked_at, $8)
 WHERE id = $1
 `
 
@@ -138,6 +138,8 @@ type UpdatePersonalAccessTokenParams struct {
 	RevokedAt  *time.Time
 }
 
+// A revocation is final: revoked_at is only ever set, never cleared or moved,
+// so a stale write (e.g. Resolve bumping last_used_at) cannot undo Revoke.
 func (q *Queries) UpdatePersonalAccessToken(ctx context.Context, arg UpdatePersonalAccessTokenParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updatePersonalAccessToken,
 		arg.ID,

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mind-vm/authit/pat"
 	"github.com/mind-vm/authit/store"
 )
 
@@ -95,6 +96,56 @@ func RunPersonalAccessTokenStore(t *testing.T, newStore func(*testing.T) store.P
 			t.Fatal("LastUsedAt did not persist")
 		}
 		timeNear(t, "LastUsedAt", *got.LastUsedAt, used)
+	})
+
+	t.Run("an update cannot undo a revocation", func(t *testing.T) {
+		// Resolve reads a token, then writes it back with LastUsedAt. If a
+		// Revoke lands in between, that stale write carries RevokedAt=nil;
+		// the store must keep the revocation, or the token comes back to life.
+		s := newStore(t)
+		fx.ensureUser(t, id(1))
+		tok := mk(id(41), id(1), "n", "h1", nil)
+		requireNoError(t, "create", s.CreatePersonalAccessToken(ctx(), tok))
+		stale, err := s.GetPersonalAccessToken(ctx(), id(41))
+		requireNoError(t, "get", err)
+
+		revokedAt := time.Now()
+		fresh := *stale
+		fresh.RevokedAt = &revokedAt
+		requireNoError(t, "revoke", s.UpdatePersonalAccessToken(ctx(), &fresh))
+
+		used := time.Now()
+		stale.LastUsedAt = &used // stale.RevokedAt is still nil
+		requireNoError(t, "stale update", s.UpdatePersonalAccessToken(ctx(), stale))
+
+		got, err := s.GetPersonalAccessToken(ctx(), id(41))
+		requireNoError(t, "get", err)
+		if got.RevokedAt == nil {
+			t.Fatal("a stale update cleared RevokedAt: the revoked token is valid again")
+		}
+		timeNear(t, "RevokedAt", *got.RevokedAt, revokedAt)
+		if got.LastUsedAt == nil {
+			t.Fatal("LastUsedAt of the stale update was not written")
+		}
+	})
+
+	t.Run("concurrent Resolve cannot undo Revoke", func(t *testing.T) {
+		s := newStore(t)
+		fx.ensureUser(t, id(1))
+		svc, err := pat.NewService(pat.Stores{Tokens: s}, pat.Config{})
+		requireNoError(t, "NewService", err)
+		for i := 0; i < 200; i++ {
+			raw, rec, err := svc.CreateToken(ctx(), id(1), "n", nil, nil)
+			requireNoError(t, "CreateToken", err)
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() { defer wg.Done(); _, _ = svc.Resolve(ctx(), raw) }()
+			go func() { defer wg.Done(); _ = svc.RevokeToken(ctx(), id(1), rec.ID) }()
+			wg.Wait()
+			if _, err := svc.Resolve(ctx(), raw); !errors.Is(err, pat.ErrInvalidToken) {
+				t.Fatalf("run %d: Resolve after Revoke = %v, want ErrInvalidToken", i, err)
+			}
+		}
 	})
 
 	t.Run("listing is scoped to one user", func(t *testing.T) {

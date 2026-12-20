@@ -67,10 +67,16 @@ func (s *PersonalAccessTokenStore) ListPersonalAccessTokensByUser(_ context.Cont
 func (s *PersonalAccessTokenStore) UpdatePersonalAccessToken(_ context.Context, t *store.PersonalAccessToken) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.byID[t.ID]; !ok {
+	cur, ok := s.byID[t.ID]
+	if !ok {
 		return store.ErrNotFound
 	}
 	cp := *t
+	if cur.RevokedAt != nil {
+		// A revocation is final: keep the stored one, whatever t says.
+		revoked := *cur.RevokedAt
+		cp.RevokedAt = &revoked
+	}
 	s.byID[t.ID] = &cp
 	return nil
 }

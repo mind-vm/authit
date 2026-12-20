@@ -80,7 +80,8 @@ func (s *Store) UpdatePersonalAccessToken(ctx context.Context, t *store.Personal
 		return err
 	}
 	return s.execRow(ctx, `UPDATE auth_personal_access_tokens
-		SET user_id = ?, name = ?, token_hash = ?, scopes = ?, expires_at = ?, last_used_at = ?, revoked_at = ?
+		SET user_id = ?, name = ?, token_hash = ?, scopes = ?, expires_at = ?, last_used_at = ?,
+			revoked_at = COALESCE(revoked_at, ?)
 		WHERE id = ?`,
 		userID, t.Name, t.TokenHash, scopes, tsPtr(t.ExpiresAt), tsPtr(t.LastUsedAt), tsPtr(t.RevokedAt), id)
 }
