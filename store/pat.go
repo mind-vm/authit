@@ -28,5 +28,15 @@ type PersonalAccessTokenStore interface {
 	GetPersonalAccessToken(ctx context.Context, id string) (*PersonalAccessToken, error)
 	GetPersonalAccessTokenByHash(ctx context.Context, hash string) (*PersonalAccessToken, error)
 	ListPersonalAccessTokensByUser(ctx context.Context, userID string) ([]*PersonalAccessToken, error)
+	// UpdatePersonalAccessToken writes every field of t, except that a
+	// revocation is final: once the stored RevokedAt is set it is kept,
+	// whatever t.RevokedAt says (nil or another time). The caller's t may be
+	// stale -- pat.Service.Resolve reads, then writes LastUsedAt -- and a
+	// concurrent Revoke must not be undone by it. Implement it as
+	//
+	//	UPDATE ... SET ..., revoked_at = COALESCE(revoked_at, $n) WHERE id = $1
+	//
+	// (not "revoked_at IS NULL" in the WHERE: LastUsedAt of a revoked token
+	// may still be written, and a missing row must stay ErrNotFound).
 	UpdatePersonalAccessToken(ctx context.Context, t *PersonalAccessToken) error
 }
