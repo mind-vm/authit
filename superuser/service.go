@@ -3,6 +3,7 @@ package superuser
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/mind-vm/authit/audit"
@@ -144,6 +145,10 @@ type Service struct {
 	impSigner authitjwt.Signer
 	audit     audit.Logger
 	cfg       Config
+
+	// dummyHash: see dummy. Verified against when no account matches.
+	dummyOnce sync.Once
+	dummyHash string
 }
 
 // NewService constructs a Service. signer may be the same jwt.Signer used

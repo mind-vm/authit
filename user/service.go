@@ -6,6 +6,7 @@ package user
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/mind-vm/authit/audit"
 	authitjwt "github.com/mind-vm/authit/jwt"
@@ -43,6 +44,13 @@ type Service struct {
 	emailer EmailSender
 	audit   audit.Logger
 	cfg     Config
+
+	// dummyHash is verified against when a login names no account (or one
+	// without a password hash), so that path costs the same KDF work as a
+	// real one. Produced lazily with the configured hasher so its
+	// parameters always match.
+	dummyOnce sync.Once
+	dummyHash string
 }
 
 // NewService constructs a Service. emailer may be nil, in which case

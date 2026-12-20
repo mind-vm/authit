@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	authitcrypto "github.com/mind-vm/authit/crypto"
 	authitjwt "github.com/mind-vm/authit/jwt"
 	"github.com/mind-vm/authit/memstore"
 	"github.com/mind-vm/authit/store"
@@ -201,11 +202,12 @@ func TestFailedLoginsDoNotWriteAdministrativeLock(t *testing.T) {
 
 // TestThrottleLiftsWithoutOperatorAction is the other half of the same
 // regression: the temporary lockout is derived from the attempts table, so
-// it must expire on its own. Unknown addresses are used deliberately --
-// they short-circuit the bcrypt comparison, which keeps the attempts inside
-// a window short enough to test without a slow sleep.
+// it must expire on its own. Unknown addresses still cost one hash
+// verification each (that is what keeps them indistinguishable from known
+// ones), so a deliberately cheap bcrypt hasher keeps the attempts inside a
+// window short enough to test without a slow sleep.
 func TestThrottleLiftsWithoutOperatorAction(t *testing.T) {
-	f := newLockoutFixture(t, user.Config{MaxFailedLoginAttempts: 3, FailedLoginWindow: 100 * time.Millisecond})
+	f := newLockoutFixture(t, user.Config{MaxFailedLoginAttempts: 3, FailedLoginWindow: time.Second, PasswordHasher: authitcrypto.BcryptHasher{Cost: 4}})
 	ctx := context.Background()
 
 	for i := 0; i < 3; i++ {
@@ -216,7 +218,7 @@ func TestThrottleLiftsWithoutOperatorAction(t *testing.T) {
 	if _, err := f.svc.Authenticate(ctx, "ghost@example.com", "guess", "ua", "ip"); !errors.Is(err, user.ErrAccountLocked) {
 		t.Fatalf("expected ErrAccountLocked while throttled, got %v", err)
 	}
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(1200 * time.Millisecond)
 	if _, err := f.svc.Authenticate(ctx, "ghost@example.com", "guess", "ua", "ip"); !errors.Is(err, user.ErrInvalidCredentials) {
 		t.Fatalf("expected the throttle to lift on its own, got %v", err)
 	}
